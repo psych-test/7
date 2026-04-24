@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>심층 심리 분석 전문가 시스템 (관리자용)</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --primary: #3730a3; --bg: #f8fafc; --white: #ffffff; --border: #e2e8f0; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, 'Apple SD Gothic Neo', sans-serif; }
+        body { background: var(--bg); color: #1e293b; line-height: 1.7; }
+        .wrapper { display: flex; flex-direction: column; min-height: 100vh; }
+        .sidebar { width: 100%; background: var(--white); border-bottom: 1px solid var(--border); padding: 20px; }
+        .main-content { flex: 1; padding: 20px; }
+        @media (min-width: 1024px) {
+            .wrapper { flex-direction: row; }
+            .sidebar { width: 380px; height: 100vh; position: sticky; top: 0; overflow-y: auto; border-right: 1px solid var(--border); }
+            .main-content { padding: 40px; }
+        }
+        .card { background: var(--white); padding: 25px; border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); margin-bottom: 25px; border: 1px solid #f1f5f9; position: relative; }
+        .btn { width: 100%; padding: 14px; background: var(--primary); color: white; border: none; border-radius: 10px; font-weight: 600; cursor: pointer; font-size: 16px; margin-top: 10px; }
+        .btn-delete { background: #ef4444; margin-top: 5px; font-size: 14px; padding: 10px; }
+        .btn-pdf { background: #059669; margin-top: 10px; }
+        .user-item { padding: 15px; border: 1.5px solid var(--border); border-radius: 12px; margin-bottom: 10px; background: #fff; cursor: pointer; }
+        .user-item.active { border-color: var(--primary); background: #f5f3ff; }
+        .chart-container { position: relative; height: 350px; width: 100%; margin: 20px 0; }
+        
+        .analysis-item { margin-bottom: 20px; padding: 25px; border-radius: 16px; background: #fff; border: 1px solid #eee; border-left: 8px solid #ccc; position: relative; box-shadow: 0 2px 8px rgba(0,0,0,0.02); }
+        .v-high { border-left-color: #1e3a8a; } 
+        .high { border-left-color: #4338ca; }
+        .mid { border-left-color: #3b82f6; }
+        .low { border-left-color: #64748b; }
+        .v-low { border-left-color: #94a3b8; }
+        
+        .score-badge { position: absolute; top: 20px; right: 20px; padding: 6px 14px; border-radius: 12px; color: white; font-weight: bold; font-size: 0.9em; }
+        .v-high .score-badge { background: #1e3a8a; } .high .score-badge { background: #4338ca; }
+        .mid .score-badge { background: #3b82f6; } .low .score-badge { background: #64748b; } .v-low .score-badge { background: #94a3b8; }
+        
+        .description { font-size: 1em; color: #334155; white-space: pre-line; margin-top: 12px; }
+        .type-summary { background: #eef2ff; padding: 25px; border-radius: 15px; border: 2px solid var(--primary); margin-bottom: 30px; }
+        .lp-summary-box { background: #eff6ff; padding: 25px; border-radius: 15px; border: 1px solid #bfdbfe; margin-bottom: 30px; }
+
+        /* 인쇄 전용 스타일 수정 */
+        #printMemoView { display: none; white-space: pre-line; margin-top: 15px; padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; min-height: 100px; }
+
+        @media print {
+            .sidebar, .btn, .btn-delete, .btn-pdf, #adminMemo, button[onclick="saveMemo()"] { display: none !important; }
+            .main-content { padding: 0; width: 100%; }
+            .card, .analysis-item { box-shadow: none; border: 1px solid #eee; break-inside: avoid; }
+            #printMemoView { display: block !important; } /* 인쇄 시에만 메모 텍스트 노출 */
+        }
+    </style>
+</head>
+<body>
+<div class="wrapper">
+    <div class="sidebar">
+        <h2 style="margin-bottom:20px; color:var(--primary);">전문가용 심리 관리자</h2>
+        <input type="text" id="inputCode" style="width:100%; padding:12px; border:1.5px solid var(--border); border-radius:10px; margin-bottom:10px;" placeholder="데이터 코드를 입력하세요">
+        <button class="btn" onclick="decodeAndAdd()">리포트 정밀 분석</button>
+        <button id="deleteBtn" class="btn btn-delete" style="display:none;" onclick="deleteUser()">선택한 내담자 삭제</button>
+        <div id="userList" style="margin-top:25px;"></div>
+    </div>
+    <div class="main-content" id="detailView" style="display:none;">
+        <div class="card">
+            <h2 id="viewName">심층 심리 리포트</h2>
+            <p id="viewInfo" style="color:#64748b; font-size:1em; margin-top:5px;"></p>
+            <div class="chart-container"><canvas id="resultChart"></canvas></div>
+            <button class="btn btn-pdf" onclick="prepareAndPrint()">PDF 리포트 저장</button>
+        </div>
+        <div id="dominantAnalysis" class="type-summary" style="display:none;"></div>
+        <div id="analysisContainer"></div>
+        <div class="card" id="memoCard">
+            <h3>종합 관리 제언</h3>
+            <textarea id="adminMemo" style="width:100%; height:150px; padding:15px; border-radius:12px; border:1.5px solid var(--border); margin:15px 0; font-size:16px;" placeholder="내담자의 변화 양상과 향후 상담 목표를 기록하세요" oninput="updatePrintMemo()"></textarea>
+            <div id="printMemoView"></div> <button class="btn" onclick="saveMemo()">리포트 영구 저장</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let db = JSON.parse(localStorage.getItem('Psych_Expert_DB_V6')) || [];
+    let activeIdx = null;
+    let myChart = null;
+
+    const egoCrit = {
+        CP: {
+            name: "통제적 부모 자아 (CP)",
+            steps: {
+                남: [
+                    {min:39, l:"매우 높음", c:"v-high", t:"가치관이 매우 엄격하고 지배적인 성향이 강하여 타인에게 명령하거나 비난하는 태도를 보일 수 있습니다."},
+                    {min:33, l:"높음", c:"high", t:"정의감이 강하고 원칙을 중시하지만, 때로는 자신의 기준을 타인에게 강요하여 권위적으로 비춰질 수 있습니다."},
+                    {min:21, l:"보통", c:"mid", t:"도덕적 신념이 분명하며 필요할 때 적절하게 자기를 주장하고 사회 규범을 잘 준수하는 상태입니다."},
+                    {min:14, l:"낮음", c:"low", t:"규율이나 책임에 무관심해 보일 수 있으며 타인의 잘못에 대해 방관하거나 우유부단한 태도를 보일 수 있습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"규칙이나 가치 기준이 매우 느슨하며 매사에 태평하고 책임감 있는 행동을 취하는 데 어려움을 겪습니다."}
+                ],
+                여: [
+                    {min:38, l:"매우 높음", c:"v-high", t:"가치관이 매우 엄격하고 지배적인 성향이 강하여 타인에게 명령하거나 비난하는 태도를 보일 수 있습니다."},
+                    {min:32, l:"높음", c:"high", t:"정의감이 강하고 원칙을 중시하지만, 때로는 자신의 기준을 타인에게 강요하여 권위적으로 비춰질 수 있습니다."},
+                    {min:20, l:"보통", c:"mid", t:"도덕적 신념이 분명하며 필요할 때 적절하게 자기를 주장하고 사회 규범을 잘 준수하는 상태입니다."},
+                    {min:14, l:"낮음", c:"low", t:"규율이나 책임에 무관심해 보일 수 있으며 타인의 잘못에 대해 방관하거나 우유부단한 태도를 보일 수 있습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"규칙이나 가치 기준이 매우 느슨하며 매사에 태평하고 책임감 있는 행동을 취하는 데 어려움을 겪습니다."}
+                ]
+            },
+            mainText: "타인으로부터 인정받고 싶은 욕구가 강함 / 칭찬을 받고 싶어 함 / 비판적이며 타인을 무시하는 경우 있음.",
+            advice: "무시하거나 비난하지 마세요 / 칭찬을 아끼지 마세요 / 인정받고 싶은 욕구를 충족시켜 주세요."
+        },
+        NP: {
+            name: "양육적 부모 자아 (NP)",
+            steps: {
+                남: [
+                    {min:46, l:"매우 높음", c:"v-high", t:"상대방을 과도하게 보호하거나 간섭하여 타인의 자립심을 저해하고 구원자 역할을 자처하는 경향이 큽니다."},
+                    {min:40, l:"높음", c:"high", t:"타인에 대한 배려와 헌신이 매우 강하며 주변 사람들에게 상냥하고 이타적인 태도로 정서적 지지를 제공합니다."},
+                    {min:29, l:"보통", c:"mid", t:"타인을 적절히 배려하면서도 개인의 경계를 유지할 줄 아는 건강한 조력자의 모습입니다."},
+                    {min:23, l:"낮음", c:"low", t:"타인에게 다소 방임적이거나 인정미가 부족해 보일 수 있으며 정서적으로 다가가기 힘든 인상을 줄 수 있습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"애정 표현이 매우 결핍되어 있으며 타인의 감정에 무관심하거나 냉정한 태도를 보일 가능성이 높습니다."}
+                ],
+                여: [
+                    {min:46, l:"매우 높음", c:"v-high", t:"상대방을 과도하게 보호하거나 간섭하여 타인의 자립심을 저해하고 구원자 역할을 자처하는 경향이 큽니다."},
+                    {min:40, l:"높음", c:"high", t:"타인에 대한 배려와 헌신이 매우 강하며 주변 사람들에게 상냥하고 이타적인 태도로 정서적 지지를 제공합니다."},
+                    {min:29, l:"보통", c:"mid", t:"타인을 적절히 배려하면서도 개인의 경계를 유지할 줄 아는 건강한 조력자의 모습입니다."},
+                    {min:24, l:"낮음", c:"low", t:"타인에게 다소 방임적이거나 인정미가 부족해 보일 수 있으며 정서적으로 다가가기 힘든 인상을 줄 수 있습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"애정 표현이 매우 결핍되어 있으며 타인의 감정에 무관심하거나 냉정한 태도를 보일 가능성이 높습니다."}
+                ]
+            },
+            mainText: "이해받고 싶고 자신의 마음을 알아주길 바람 / 남을 배려하고 돌보기를 좋아함.",
+            advice: "감사하는 마음을 표현하세요 / 심정을 알아주고 격려해 주세요."
+        },
+        A: {
+            name: "어른 자아 (A)",
+            steps: {
+                남: [
+                    {min:46, l:"매우 높음", c:"v-high", t:"극도로 이성적이고 컴퓨터처럼 계산적이며, 모든 상황을 데이터로만 판단하여 인간미가 없게 보일 수 있습니다."},
+                    {min:40, l:"높음", c:"high", t:"매우 경직되고 수동적인 태도를 보이며 감정보다는 일 중심의 사고로 차가운 인상을 주기 쉽습니다."},
+                    {min:27, l:"보통", c:"mid", t:"현실적이고 합리적이며, 일상적인 과업을 논리적이고 지혜롭게 수행하는 균형 잡힌 상태입니다."},
+                    {min:21, l:"낮음", c:"low", t:"무계획적이고 즉흥적인 성향이 있으며 판단의 일관성이 부족하여 상황에 따라 우왕좌왕할 수 있습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"현실 무시 경향이 강하고 이성적인 판단력이 부족하여 일 처리에 큰 어려움을 겪을 가능성이 높습니다."}
+                ],
+                여: [
+                    {min:45, l:"매우 높음", c:"v-high", t:"극도로 이성적이고 컴퓨터처럼 계산적이며, 모든 상황을 데이터로만 판단하여 인간미가 없게 보일 수 있습니다."},
+                    {min:39, l:"높음", c:"high", t:"매우 경직되고 수동적인 태도를 보이며 감정보다는 일 중심의 사고로 차가운 인상을 주기 쉽습니다."},
+                    {min:27, l:"보통", c:"mid", t:"현실적이고 합리적이며, 일상적인 과업을 논리적이고 지혜롭게 수행하는 균형 잡힌 상태입니다."},
+                    {min:21, l:"낮음", c:"low", t:"무계획적이고 즉흥적인 성향이 있으며 판단의 일관성이 부족하여 상황에 따라 우왕좌왕할 수 있습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"현실 무시 경향이 강하고 이성적인 판단력이 부족하여 일 처리에 큰 어려움을 겪을 가능성이 높습니다."}
+                ]
+            },
+            mainText: "일을 꼼꼼하게 잘 처리함 / 감정에 치우치지 않고 이성적으로 판단함.",
+            advice: "의견이나 생각을 표현하게 하세요 / 일에 대한 능력을 믿고 경청하세요."
+        },
+        FC: {
+            name: "자유로운 어린이 자아 (FC)",
+            steps: {
+                남: [
+                    {min:44, l:"매우 높음", c:"v-high", t:"지나치게 충동적이고 제멋대로 행동하며 감정 조절이 어려워 자기중심적인 돌발 행동을 할 가능성이 큽니다."},
+                    {min:38, l:"높음", c:"high", t:"매우 자유분방하고 개구쟁이 같은 면이 있으나 현실감이 떨어지고 무질서한 모습을 보일 수 있습니다."},
+                    {min:26, l:"보통", c:"mid", t:"자발적이고 솔직한 감정 표현이 가능하며 창의적이고 적극적인 태도로 적절한 생동감을 유지합니다."},
+                    {min:20, l:"낮음", c:"low", t:"자신의 개성이 부족하고 감정을 억제하며 매사에 폐쇄적이거나 소극적인 태도를 보이기 쉽습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"삶의 의욕이 매우 낮고 침울하며 표정이 거의 없고 행동력이 현저히 떨어진 위축된 상태입니다."}
+                ],
+                여: [
+                    {min:44, l:"매우 높음", c:"v-high", t:"지나치게 충동적이고 제멋대로 행동하며 감정 조절이 어려워 자기중심적인 돌발 행동을 할 가능성이 큽니다."},
+                    {min:37, l:"높음", c:"high", t:"매우 자유분방하고 개구쟁이 같은 면이 있으나 현실감이 떨어지고 무질서한 모습을 보일 수 있습니다."},
+                    {min:26, l:"보통", c:"mid", t:"자발적이고 솔직한 감정 표현이 가능하며 창의적이고 적극적인 태도로 적절한 생동감을 유지합니다."},
+                    {min:20, l:"낮음", c:"low", t:"자신의 개성이 부족하고 감정을 억제하며 매사에 폐쇄적이거나 소극적인 태도를 보이기 쉽습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"삶의 의욕이 매우 낮고 침울하며 표정이 거의 없고 행동력이 현저히 떨어진 위축된 상태입니다."}
+                ]
+            },
+            mainText: "좋아하는 것에 깊이 빠짐 / 조직적이거나 틀에 박힌 것을 싫어함.",
+            advice: "감정을 충분히 표현하게 하세요 / 기분을 지지하고 지속적으로 칭찬하세요."
+        },
+        AC: {
+            name: "순응하는 어린이 자아 (AC)",
+            steps: {
+                남: [
+                    {min:42, l:"매우 높음", c:"v-high", t:"내면의 열등감이 깊고 지나치게 타인의 눈치를 보며 자신을 속박하고 걱정이 매우 많은 상태입니다."},
+                    {min:35, l:"높음", c:"high", t:"타인에게 매우 의존적이고 감정을 억누르며 자주성이 부족해 우유부단한 결정을 내리는 경우가 많습니다."},
+                    {min:23, l:"보통", c:"mid", t:"예의 바르고 사회적 조화를 중시하며 주변 상황에 맞게 자신을 적절히 조절하고 순응합니다."},
+                    {min:16, l:"낮음", c:"low", t:"자기주장이 지나치게 강하고 반항적이며 이기적인 태도로 조직 내에서 비협조적으로 보일 수 있습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"매우 고집스럽고 독선적이며 타인의 의견을 전혀 수용하지 않고 자만심에 빠져 있을 우려가 있습니다."}
+                ],
+                여: [
+                    {min:43, l:"매우 높음", c:"v-high", t:"내면의 열등감이 깊고 지나치게 타인의 눈치를 보며 자신을 속박하고 걱정이 매우 많은 상태입니다."},
+                    {min:36, l:"높음", c:"high", t:"타인에게 매우 의존적이고 감정을 억누르며 자주성이 부족해 우유부단한 결정을 내리는 경우가 많습니다."},
+                    {min:23, l:"보통", c:"mid", t:"예의 바르고 사회적 조화를 중시하며 주변 상황에 맞게 자신을 적절히 조절하고 순응합니다."},
+                    {min:17, l:"낮음", c:"low", t:"자기주장이 지나치게 강하고 반항적이며 이기적인 태도로 조직 내에서 비협조적으로 보일 수 있습니다."},
+                    {min:0, l:"매우 낮음", c:"v-low", t:"매우 고집스럽고 독선적이며 타인의 의견을 전혀 수용하지 않고 자만심에 빠져 있을 우려가 있습니다."}
+                ]
+            },
+            mainText: "쉽게 결정을 내리지 못함 / 감정을 드러내지 않고 안으로 감춤.",
+            advice: "마음을 알아주고 공감해 주세요 / 편하게 다가올 수 있도록 기다려 주세요."
+        }
+    };
+
+    const lpMeta = {
+        U_P: { name: "자기긍정 (I am OK)", ranges: [{ min: 40, l: "매우 높음", c: "v-high", t: "타인에 대한 개방성과 신뢰가 매우 높습니다. 모든 사람을 긍정적으로 수용하려 하지만, 때로 사기를 당하거나 이용당할 위험이 있으니 현실적인 경계가 필요합니다." }, { min: 30, l: "높음", c: "high", t: "자신을 긍정적으로 바라보며 당당하게 의견을 표현합니다. 자존감이 안정적이고 건강한 상태입니다." }, { min: 20, l: "보통", c: "mid", t: "상황에 따라 자신감이 변동되기도 하지만 대체로 자신을 수용하는 평범한 수준입니다." }, { min: 0, l: "낮음", c: "low", t: "자신을 비하하거나 부족하다고 느끼는 경향이 있습니다. 작은 실수에도 자책하기 쉬우며 타인의 평가에 지나치게 민감할 수 있습니다." }] },
+        U_N: { name: "자기부정 (I am NOT OK)", ranges: [{ min: 40, l: "매우 높음", c: "v-high", t: "내면의 열등감이 매우 깊고 스스로를 무가치하다고 여깁니다. 우울감이나 불안이 높을 수 있으며, 타인 앞에 서는 것을 극도로 두려워할 가능성이 큽니다." }, { min: 30, l: "높음", c: "high", t: "스스로를 신뢰하지 못하고 위축되어 있습니다. 남들과 끊임없이 비교하며 불행을 느끼기 쉬운 상태입니다." }, { min: 20, l: "보통", c: "mid", t: "겸손한 편이지만 때로 자신감이 결여되는 지점이 있습니다." }, { min: 0, l: "낮음", c: "low", t: "자기부정이 거의 없는 상태입니다. 자신의 단점까지도 객관적으로 수용하거나 크게 개의치 않습니다." }] },
+        O_P: { name: "타인긍정 (You are OK)", ranges: [{ min: 40, l: "매우 높음", c: "v-high", t: "타인에 대한 개방성과 신뢰가 매우 높습니다. 모든 사람을 긍정적으로 수용하려 하지만, 때로 사기를 당하거나 이용당할 위험이 있으니 현실적인 경계가 필요합니다." }, { min: 30, l: "높음", c: "high", t: "인간관계가 원만하고 협력적입니다. 타인의 장점을 발견하는 능력이 뛰어나며 대화가 잘 통하는 성향입니다." }, { min: 20, l: "보통", c: "mid", t: "사회적 관계에서 기본적인 예의와 신뢰를 유지하는 표준적인 상태입니다." }, { min: 0, l: "낮음", c: "low", t: "타인을 비판적으로 보거나 의심하는 경향이 있습니다. 사람들과 깊이 있는 관계를 맺는 것을 부담스러워할 수 있습니다." }] },
+        O_N: { name: "타인부정 (You are NOT OK)", ranges: [{ min: 40, l: "매우 높음", c: "v-high", t: "타인을 불신하고 적대적으로 대하거나 무시하는 성향이 강합니다. 지배적이고 공격적인 태도로 주변 사람들에게 상처를 줄 수 있으며 갈등의 중심이 되기 쉽습니다." }, { min: 30, l: "높음", c: "high", t: "냉소적이고 비판적인 시각으로 사람들을 바라봅니다. 타인의 실수를 용납하기 힘들어하며 독단적인 모습을 보일 수 있습니다." }, { min: 20, l: "보통", c: "mid", t: "필요에 따라 타인에게 비판을 가하지만 감정적인 공격성은 절제된 상태입니다." }, { min: 0, l: "낮음", c: "low", t: "타인을 부정적으로 보지 않습니다. 상대를 있는 그대로 인정하고 존중하려 노력하는 태도입니다." }] }
+    };
+
+    function decodeAndAdd() {
+        const code = document.getElementById('inputCode').value.trim();
+        try {
+            const decoded = JSON.parse(decodeURIComponent(escape(atob(code))));
+            db.push(decoded);
+            localStorage.setItem('Psych_Expert_DB_V6', JSON.stringify(db));
+            document.getElementById('inputCode').value = '';
+            renderList();
+        } catch(e) { alert("코드를 확인하세요."); }
+    }
+
+    function renderList() {
+        const list = document.getElementById('userList');
+        list.innerHTML = '';
+        db.forEach((item, i) => {
+            const div = document.createElement('div');
+            div.className = `user-item ${activeIdx === i ? 'active' : ''}`;
+            div.onclick = () => selectUser(i);
+            div.innerHTML = `<h4>${item.n} (${item.g})</h4><p style="font-size:0.85em; color:#666;">${item.d} | ${item.type === 'EGO' ? '에고그램' : '인생태도'}</p>`;
+            list.appendChild(div);
+        });
+        document.getElementById('deleteBtn').style.display = activeIdx !== null ? 'block' : 'none';
+    }
+
+    function selectUser(i) {
+        activeIdx = i;
+        const data = db[i];
+        document.getElementById('detailView').style.display = 'block';
+        document.getElementById('viewName').innerText = `${data.n} 님의 심층 심리 리포트`;
+        const phone = data.t ? ` | 연락처: ${data.t}` : "";
+        document.getElementById('viewInfo').innerText = `${data.a}세 | ${data.g}성${phone} | 검사일: ${data.d}`;
+        document.getElementById('adminMemo').value = data.memo || '';
+        updatePrintMemo(); // 인쇄용 메모 뷰 업데이트
+        renderChart(data);
+        renderExpertAnalysis(data);
+        renderList();
+        if(window.innerWidth < 1024) document.getElementById('detailView').scrollIntoView({behavior: "smooth"});
+    }
+
+    function deleteUser() {
+        if (activeIdx === null) return;
+        if (confirm(`${db[activeIdx].n} 님의 데이터를 삭제하시겠습니까?`)) {
+            db.splice(activeIdx, 1);
+            localStorage.setItem('Psych_Expert_DB_V6', JSON.stringify(db));
+            activeIdx = null;
+            document.getElementById('detailView').style.display = 'none';
+            renderList();
+        }
+    }
+
+    function renderExpertAnalysis(data) {
+        const container = document.getElementById('analysisContainer');
+        const dominantDiv = document.getElementById('dominantAnalysis');
+        container.innerHTML = '';
+        dominantDiv.innerHTML = '';
+        dominantDiv.style.display = 'none';
+        
+        const gender = (data.g === '여' || data.g === '여성') ? '여' : '남';
+
+        if(data.type === 'EGO') {
+            let maxScore = -1, dominantKey = '';
+            for(let k in data.s) { if(data.s[k] > maxScore) { maxScore = data.s[k]; dominantKey = k; } }
+            if(dominantKey && egoCrit[dominantKey]) {
+                const dom = egoCrit[dominantKey];
+                dominantDiv.style.display = 'block';
+                dominantDiv.innerHTML = `<h3>📌 주도적 자아 분석: ${dom.name} 주도형</h3><p class="description"><strong>[성격 특성]</strong>\n${dom.mainText}</p><div style="margin-top:15px; padding:12px; background:#fff; border-radius:10px; font-size:0.9em;"><strong>💡 유형별 교류 방식 (가까워지려면...):</strong><br>${dom.advice}</div>`;
+            }
+            for(let key in egoCrit) {
+                const score = data.s[key];
+                const ranges = egoCrit[key].steps[gender];
+                const res = ranges.find(r => score >= r.min) || ranges[ranges.length - 1];
+                const div = document.createElement('div');
+                div.className = `analysis-item ${res.c}`;
+                div.innerHTML = `<h3>${egoCrit[key].name}</h3><span class="score-badge">${score}점 [${res.l}]</span><p class="description">${res.t}</p>`;
+                container.appendChild(div);
+            }
+        } else {
+            const s = data.s;
+            let title = (s.U_P >= 30 && s.O_P >= 30) ? "I+ U+ (자기긍정-타인긍정): 건강한 조화형" : "정밀 진단 필요";
+            const box = document.createElement('div');
+            box.className = 'lp-summary-box';
+            box.innerHTML = `<h3 style="color:var(--primary); margin-bottom:10px;">${title}</h3><p class="description">전반적인 인생태도를 분석한 리포트입니다.</p>`;
+            container.appendChild(box);
+
+            for(let key in lpMeta) {
+                const score = data.s[key];
+                const meta = lpMeta[key];
+                const res = meta.ranges.find(r => score >= r.min) || meta.ranges[meta.ranges.length - 1];
+                const div = document.createElement('div');
+                div.className = `analysis-item ${res.c}`;
+                div.innerHTML = `<h3>${meta.name}</h3><span class="score-badge">${score}점 [${res.l}]</span><p class="description">${res.t}</p>`;
+                container.appendChild(div);
+            }
+        }
+    }
+
+    function renderChart(data) {
+        const ctx = document.getElementById('resultChart').getContext('2d');
+        if(myChart) myChart.destroy();
+        const labels = data.type === 'EGO' ? ['CP', 'NP', 'A', 'FC', 'AC'] : ['U_P', 'U_N', 'O_P', 'O_N'];
+        myChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [{ label: '점수', data: labels.map(l => data.s[l]), backgroundColor: 'rgba(55, 48, 163, 0.7)', borderColor: '#3730a3', borderWidth: 2, borderRadius: 8 }]
+            },
+            options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 50, grid: { color: '#f1f5f9' } }, x: { grid: { display: false } } }, plugins: { legend: { display: false } } }
+        });
+    }
+
+    function updatePrintMemo() {
+        document.getElementById('printMemoView').innerText = document.getElementById('adminMemo').value;
+    }
+
+    function prepareAndPrint() {
+        updatePrintMemo();
+        window.print();
+    }
+
+    function saveMemo() {
+        if(activeIdx === null) return;
+        db[activeIdx].memo = document.getElementById('adminMemo').value;
+        localStorage.setItem('Psych_Expert_DB_V6', JSON.stringify(db));
+        alert("저장되었습니다.");
+    }
+    renderList();
+</script>
+</body>
+</html>
